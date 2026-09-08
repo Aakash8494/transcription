@@ -1,6 +1,8 @@
 import os
 import re
-import yt_dlp
+import urllib.request
+import json
+import pyperclip
 from youtube_transcript_api import YouTubeTranscriptApi
 from youtube_transcript_api.formatters import TextFormatter
 
@@ -8,24 +10,41 @@ def clean_filename(name):
     """Removes illegal characters from folder/file names."""
     return re.sub(r'[\\/*?:"<>|]', "", name).strip()
 
-def process_youtube_video(url):
-    print(f"Fetching metadata for: {url}...")
-    
-    # 1. Fetch video metadata (Title, Channel, ID) silently
-    ydl_opts = {'quiet': True, 'extract_flat': True}
+def extract_video_id(url):
+    """Extracts the 11-character video ID from a YouTube URL."""
+    regex = r"(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^\"&?\/\s]{11})"
+    match = re.search(regex, url)
+    if match:
+        return match.group(1)
+    return None
+
+def get_video_metadata(video_id):
+    """Fetches title and channel name using YouTube's official oEmbed API (Bypasses bot blocks)."""
+    oembed_url = f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json"
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-            video_id = info.get('id')
-            channel_name = clean_filename(info.get('uploader', 'Unknown_Channel'))
-            video_title = clean_filename(info.get('title', 'Unknown_Title'))
+        with urllib.request.urlopen(oembed_url) as response:
+            data = json.loads(response.read().decode())
+            return data.get('author_name', 'Unknown_Channel'), data.get('title', 'Unknown_Title')
     except Exception as e:
-        return f"Error fetching video details: {e}"
+        print(f"Warning: Could not fetch metadata ({e})")
+        return "Unknown_Channel", f"Video_{video_id}"
 
+def process_youtube_video(url):
+    print(f"Analyzing URL: {url}...")
+    
+    # 1. Extract the ID directly
+    video_id = extract_video_id(url)
     if not video_id:
-        return "Error: Could not extract Video ID."
+        return "Error: Could not extract Video ID from the URL."
 
-    # 2. Create the directory structure: Transcripts -> Channel Name
+    # 2. Get Title and Channel using the official API
+    print("Fetching video metadata...")
+    channel_name, video_title = get_video_metadata(video_id)
+    
+    channel_name = clean_filename(channel_name)
+    video_title = clean_filename(video_title)
+
+    # 3. Create the directory structure: Transcripts -> Channel Name
     base_folder = "Transcripts"
     channel_folder = os.path.join(base_folder, channel_name)
     os.makedirs(channel_folder, exist_ok=True)
@@ -33,10 +52,13 @@ def process_youtube_video(url):
     # Define the final file path
     file_path = os.path.join(channel_folder, f"{video_title}.txt")
 
-    # 3. Fetch and save the transcript
+    # 4. Fetch and save the transcript
     print(f"Fetching transcript for: {video_title}...")
     try:
-        transcript = YouTubeTranscriptApi.get_transcript(video_id)
+        # Create an instance and fetch the transcript
+        yt_api = YouTubeTranscriptApi()
+        transcript = yt_api.fetch(video_id)
+        
         formatter = TextFormatter()
         text_formatted = formatter.format_transcript(transcript)
         
@@ -49,12 +71,14 @@ def process_youtube_video(url):
     except Exception as e:
         return f"An error occurred while fetching the transcript: {e}"
 
-# --- Example Usage ---
+# --- Execution ---
 if __name__ == "__main__":
-    # You can easily change this URL or convert this to a list of URLs!
-    video_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ" 
+    clipboard_content = pyperclip.paste().strip()
     
-    print("-" * 50)
-    result = process_youtube_video(video_url)
-    print(result)
-    print("-" * 50)
+    if "youtube.com" in clipboard_content or "youtu.be" in clipboard_content:
+        print("-" * 50)
+        result = process_youtube_video(clipboard_content)
+        print(result)
+        print("-" * 50)
+    else:
+        print("Error: The text in your clipboard does not look like a valid YouTube URL.")

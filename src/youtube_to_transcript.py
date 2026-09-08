@@ -39,10 +39,11 @@ def process_youtube_video(url):
 
     # 2. Get Title and Channel using the official API
     print("Fetching video metadata...")
-    channel_name, video_title = get_video_metadata(video_id)
+    raw_channel_name, raw_video_title = get_video_metadata(video_id)
     
-    channel_name = clean_filename(channel_name)
-    video_title = clean_filename(video_title)
+    # Clean them for saving as files/folders, but keep the raw title for the text file header
+    channel_name = clean_filename(raw_channel_name)
+    video_title_clean = clean_filename(raw_video_title)
 
     # 3. Create the directory structure: Transcripts -> Channel Name
     base_folder = "Transcripts"
@@ -50,10 +51,10 @@ def process_youtube_video(url):
     os.makedirs(channel_folder, exist_ok=True)
     
     # Define the final file path
-    file_path = os.path.join(channel_folder, f"{video_title}.txt")
+    file_path = os.path.join(channel_folder, f"{video_title_clean}.txt")
 
     # 4. Fetch and save the transcript
-    print(f"Fetching transcript for: {video_title}...")
+    print(f"Fetching transcript for: {raw_video_title}...")
     try:
         # Create an instance and fetch the transcript
         yt_api = YouTubeTranscriptApi()
@@ -62,9 +63,13 @@ def process_youtube_video(url):
         formatter = TextFormatter()
         text_formatted = formatter.format_transcript(transcript)
         
-        # Write to the text file
+        # --- NEW: Create the header ---
+        header = f"Title: {raw_video_title}\nURL: {url}\n"
+        header += "-" * 50 + "\n\n"
+        
+        # Write the header + text to the file
         with open(file_path, "w", encoding="utf-8") as f:
-            f.write(text_formatted)
+            f.write(header + text_formatted)
             
         return f"Success! Saved to: {file_path}"
         

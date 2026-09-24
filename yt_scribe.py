@@ -13,21 +13,15 @@ from docx.enum.text import WD_LINE_SPACING
 from dotenv import load_dotenv
 
 # ================= CONFIGURATION =================
-# Load variables from .env file
 load_dotenv()
 
-# AI Choice
 LLM_CHOICE = os.getenv("LLM_CHOICE", "gemini").lower()
-
-# Gemini Config
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash") 
 
-# Local LLM Config (Ollama)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3")
 
-# Default Video Config
 ENV_YOUTUBE_URL = os.getenv("YOUTUBE_URL", "").strip()
 # =================================================
 
@@ -64,11 +58,9 @@ Do not add greetings, introductory remarks, or concluding commentary.
 """
 
 def sanitize_filename(name):
-    """Removes invalid characters for folder and file names."""
     return re.sub(r'[\\/*?:"<>|]', "", name).strip()
 
 def extract_video_id(url):
-    """Extracts the video ID from various YouTube URL formats."""
     regex = r"(?:v=|\/)([0-9A-Za-z_-]{11}).*"
     match = re.search(regex, url)
     if match:
@@ -85,7 +77,6 @@ def get_video_info(url):
     title = "Unknown Title"
     channel_name = "Unknown Channel"
 
-    # 1. Fetch Metadata
     try:
         ydl_opts = {
             'quiet': True, 
@@ -100,10 +91,8 @@ def get_video_info(url):
     except Exception as e:
         print(f"Warning: yt-dlp could not fetch metadata. Proceeding with defaults.")
 
-    # 2. Fetch Transcript
     try:
         ytt_api = YouTubeTranscriptApi()
-        
         try:
             transcript_list = ytt_api.fetch(video_id, languages=['en', 'hi', 'en-IN'])
         except TypeError:
@@ -131,7 +120,6 @@ def format_with_gemini(title, url, transcript):
     print(f"Processing with Gemini ({GEMINI_MODEL})...")
     
     client = genai.Client(api_key=GEMINI_API_KEY)
-    
     user_content = f"Title: {title}\nURL: {url}\n\nTranscript:\n{transcript}"
     full_prompt = f"{SYSTEM_PROMPT}\n\n{user_content}"
     
@@ -149,12 +137,7 @@ def format_with_local_llm(title, url, transcript):
     print(f"Processing with Local LLM ({OLLAMA_MODEL}) via {OLLAMA_URL}...")
     user_content = f"Title: {title}\nURL: {url}\n\nTranscript:\n{transcript}"
     full_prompt = f"{SYSTEM_PROMPT}\n\n{user_content}"
-    
-    payload = {
-        "model": OLLAMA_MODEL,
-        "prompt": full_prompt,
-        "stream": False
-    }
+    payload = {"model": OLLAMA_MODEL, "prompt": full_prompt, "stream": False}
     
     try:
         response = requests.post(OLLAMA_URL, json=payload)
@@ -168,18 +151,27 @@ def create_word_doc(formatted_text, channel_name, title):
     print("Generating Word Document...")
     doc = Document()
     
-    # Page Layout Setup
+    # Apply 0.5 inch margins to all sides
     section = doc.sections[0]
     section.top_margin = Inches(0.5)
     section.bottom_margin = Inches(0.5)
     section.left_margin = Inches(0.5)
-    section.right_margin = Inches(0.5) # Set all margins to 0.5 inch
+    section.right_margin = Inches(0.5)
 
     for line in formatted_text.split('\n'):
         line = line.strip()
         
-        # Skip empty lines to prevent double spacing
+        p = doc.add_paragraph()
+        
+        # Zero padding between lines and single line spacing
+        p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(0)
+        
+        # Handle empty lines naturally (creates a 1-line gap at 5.5pt height)
         if not line:
+            run = p.add_run()
+            run.font.size = Pt(5.5)
             continue
 
         is_heading = False
@@ -187,33 +179,19 @@ def create_word_doc(formatted_text, channel_name, title):
             line = re.sub(r'^#+\s*', '', line)
             is_heading = True
 
-        p = doc.add_paragraph()
-        
-        # Strict Paragraph Formatting
-        p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
-        
-        if is_heading:
-            p.paragraph_format.space_before = Pt(11) # Add clear visual break before a new heading
-            p.paragraph_format.space_after = Pt(5.5) 
-        else:
-            p.paragraph_format.space_before = Pt(0)
-            p.paragraph_format.space_after = Pt(5.5) # Force paragraph gap to be exactly 1 line (5.5pt)
-
         parts = line.split('**')
         for i, part in enumerate(parts):
             if part:
                 run = p.add_run(part)
-                run.font.size = Pt(5.5) # Set explicit 5.5 font size
+                run.font.size = Pt(5.5) # Exactly 5.5pt font size
                 if i % 2 != 0 or is_heading: 
                     run.bold = True
 
-    # Folder & File Path Creation
     safe_channel = sanitize_filename(channel_name)
     safe_title = sanitize_filename(title)
     
     output_dir = os.path.join(os.getcwd(), safe_channel)
     os.makedirs(output_dir, exist_ok=True)
-    
     output_filename = os.path.join(output_dir, f"{safe_title}.docx")
     
     doc.save(output_filename)

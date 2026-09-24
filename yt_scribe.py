@@ -9,6 +9,7 @@ from youtube_transcript_api import YouTubeTranscriptApi
 from google import genai
 from docx import Document
 from docx.shared import Inches, Pt
+from docx.enum.text import WD_LINE_SPACING
 from dotenv import load_dotenv
 
 # ================= CONFIGURATION =================
@@ -84,7 +85,7 @@ def get_video_info(url):
     title = "Unknown Title"
     channel_name = "Unknown Channel"
 
-    # 1. Fetch Metadata (Silenced JS challenge warnings)
+    # 1. Fetch Metadata
     try:
         ydl_opts = {
             'quiet': True, 
@@ -172,13 +173,13 @@ def create_word_doc(formatted_text, channel_name, title):
     section.top_margin = Inches(0.5)
     section.bottom_margin = Inches(0.5)
     section.left_margin = Inches(0.5)
-    section.right_margin = Inches(3.5)
+    section.right_margin = Inches(0.5) # Set all margins to 0.5 inch
 
-    # Process text line by line for bolding
     for line in formatted_text.split('\n'):
         line = line.strip()
+        
+        # Skip empty lines to prevent double spacing
         if not line:
-            doc.add_paragraph()
             continue
 
         is_heading = False
@@ -187,11 +188,22 @@ def create_word_doc(formatted_text, channel_name, title):
             is_heading = True
 
         p = doc.add_paragraph()
+        
+        # Strict Paragraph Formatting
+        p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        
+        if is_heading:
+            p.paragraph_format.space_before = Pt(11) # Add clear visual break before a new heading
+            p.paragraph_format.space_after = Pt(5.5) 
+        else:
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(5.5) # Force paragraph gap to be exactly 1 line (5.5pt)
+
         parts = line.split('**')
         for i, part in enumerate(parts):
             if part:
                 run = p.add_run(part)
-                run.font.size = Pt(4.75)
+                run.font.size = Pt(5.5) # Set explicit 5.5 font size
                 if i % 2 != 0 or is_heading: 
                     run.bold = True
 
@@ -208,7 +220,6 @@ def create_word_doc(formatted_text, channel_name, title):
     print(f"Success! Document saved at: {output_filename}")
 
 def main():
-    # Automatically use the URL from .env if it exists, otherwise ask for it
     if ENV_YOUTUBE_URL:
         print(f"Using YouTube URL from .env: {ENV_YOUTUBE_URL}")
         video_url = ENV_YOUTUBE_URL

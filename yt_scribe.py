@@ -6,7 +6,7 @@ import re
 import requests
 import yt_dlp
 from youtube_transcript_api import YouTubeTranscriptApi
-import google.generativeai as genai
+from google import genai
 from docx import Document
 from docx.shared import Inches, Pt
 from dotenv import load_dotenv
@@ -15,13 +15,19 @@ from dotenv import load_dotenv
 # Load variables from .env file
 load_dotenv()
 
-# Pulls from .env. Defaults to "gemini" if not set.
+# AI Choice
 LLM_CHOICE = os.getenv("LLM_CHOICE", "gemini").lower()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-# Local LLM settings (Ollama)
-OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "llama3"
+# Gemini Config
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash") 
+
+# Local LLM Config (Ollama)
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3")
+
+# Default Video Config
+ENV_YOUTUBE_URL = os.getenv("YOUTUBE_URL", "").strip()
 # =================================================
 
 SYSTEM_PROMPT = """
@@ -78,21 +84,25 @@ def get_video_info(url):
     title = "Unknown Title"
     channel_name = "Unknown Channel"
 
-    # 1. Fetch Metadata
+    # 1. Fetch Metadata (Silenced JS challenge warnings)
     try:
-        ydl_opts = {'quiet': True, 'extract_flat': True}
+        ydl_opts = {
+            'quiet': True, 
+            'extract_flat': True,
+            'nocheckcertificate': True,
+            'compat_opts': ['no-youtube-unavailable-videos']
+        }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
             title = info.get('title', 'Unknown Title')
             channel_name = info.get('uploader', 'Unknown Channel')
     except Exception as e:
-        print(f"Warning: yt-dlp could not fetch metadata ({e}). Proceeding with defaults.")
+        print(f"Warning: yt-dlp could not fetch metadata. Proceeding with defaults.")
 
     # 2. Fetch Transcript
     try:
         ytt_api = YouTubeTranscriptApi()
         
-        # New API syntax for fetching transcripts safely
         try:
             transcript_list = ytt_api.fetch(video_id, languages=['en', 'hi', 'en-IN'])
         except TypeError:
@@ -117,18 +127,25 @@ def format_with_gemini(title, url, transcript):
         print("Error: GEMINI_API_KEY environment variable not set in .env file.")
         return ""
         
-    print("Processing with Gemini...")
-    genai.configure(api_key=GEMINI_API_KEY)
-    model = genai.GenerativeModel('gemini-1.5-flash')
+    print(f"Processing with Gemini ({GEMINI_MODEL})...")
+    
+    client = genai.Client(api_key=GEMINI_API_KEY)
     
     user_content = f"Title: {title}\nURL: {url}\n\nTranscript:\n{transcript}"
     full_prompt = f"{SYSTEM_PROMPT}\n\n{user_content}"
     
-    response = model.generate_content(full_prompt)
-    return response.text
+    try:
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=full_prompt
+        )
+        return response.text
+    except Exception as e:
+        print(f"Gemini API Error: {e}")
+        return ""
 
 def format_with_local_llm(title, url, transcript):
-    print(f"Processing with Local LLM ({OLLAMA_MODEL})...")
+    print(f"Processing with Local LLM ({OLLAMA_MODEL}) via {OLLAMA_URL}...")
     user_content = f"Title: {title}\nURL: {url}\n\nTranscript:\n{transcript}"
     full_prompt = f"{SYSTEM_PROMPT}\n\n{user_content}"
     
@@ -191,7 +208,12 @@ def create_word_doc(formatted_text, channel_name, title):
     print(f"Success! Document saved at: {output_filename}")
 
 def main():
-    video_url = input("Enter YouTube Video URL: ")
+    # Automatically use the URL from .env if it exists, otherwise ask for it
+    if ENV_YOUTUBE_URL:
+        print(f"Using YouTube URL from .env: {ENV_YOUTUBE_URL}")
+        video_url = ENV_YOUTUBE_URL
+    else:
+        video_url = input("Enter YouTube Video URL: ")
     
     title, channel_name, url, transcript = get_video_info(video_url)
     if not transcript:

@@ -3,6 +3,8 @@ warnings.filterwarnings("ignore")
 
 import os
 import re
+import time
+import urllib.parse
 import requests
 import yt_dlp
 from youtube_transcript_api import YouTubeTranscriptApi
@@ -67,8 +69,51 @@ def extract_video_id(url):
         return match.group(1)
     return None
 
+def get_video_or_playlist_urls(url):
+    """Detects if URL is a single video or playlist and extracts video URLs."""
+    print("Fetching URL details...")
+    
+    # --- FIX: Force Playlist Extraction if 'list=' is in URL ---
+    parsed_url = urllib.parse.urlparse(url)
+    query_params = urllib.parse.parse_qs(parsed_url.query)
+    
+    if 'list' in query_params:
+        playlist_id = query_params['list'][0]
+        url = f"https://www.youtube.com/playlist?list={playlist_id}"
+        print(f"Playlist parameter detected. Modified URL to fetch entire playlist: {url}")
+    # -----------------------------------------------------------
+
+    ydl_opts = {
+        'quiet': True, 
+        'extract_flat': True,
+        'nocheckcertificate': True
+    }
+    
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            
+            if 'entries' in info:
+                # It's a playlist
+                playlist_title = info.get('title', 'Unknown_Playlist')
+                uploader = info.get('uploader', 'Unknown_Channel')
+                urls = []
+                for entry in info['entries']:
+                    vid_url = entry.get('url')
+                    if vid_url:
+                        # Ensure absolute URL
+                        if not vid_url.startswith('http'):
+                            vid_url = f"https://www.youtube.com/watch?v={vid_url}"
+                        urls.append(vid_url)
+                return playlist_title, uploader, urls
+            else:
+                # Single video
+                return None, info.get('uploader', 'Unknown_Channel'), [url]
+    except Exception as e:
+        print(f"Error fetching URL info: {e}")
+        return None, None, []
+
 def get_video_info(url):
-    print("Fetching video details and transcript...")
     video_id = extract_video_id(url)
     if not video_id:
         print("Error: Could not extract Video ID from URL.")
@@ -88,8 +133,8 @@ def get_video_info(url):
             info = ydl.extract_info(url, download=False)
             title = info.get('title', 'Unknown Title')
             channel_name = info.get('uploader', 'Unknown Channel')
-    except Exception as e:
-        print(f"Warning: yt-dlp could not fetch metadata. Proceeding with defaults.")
+    except Exception:
+        pass # Proceed with defaults
 
     try:
         ytt_api = YouTubeTranscriptApi()
@@ -147,20 +192,19 @@ def format_with_local_llm(title, url, transcript):
         print(f"Error connecting to local LLM: {e}")
         return ""
 
-def create_word_doc(formatted_text, channel_name, title):
-    print("Generating Word Document...")
+def init_word_doc():
     doc = Document()
-    
     # Apply 0.5 inch margins to all sides
     section = doc.sections[0]
     section.top_margin = Inches(0.5)
     section.bottom_margin = Inches(0.5)
     section.left_margin = Inches(0.5)
     section.right_margin = Inches(0.5)
+    return doc
 
+def append_to_doc(doc, formatted_text):
     for line in formatted_text.split('\n'):
         line = line.strip()
-        
         p = doc.add_paragraph()
         
         # Zero padding between lines and single line spacing
@@ -168,7 +212,7 @@ def create_word_doc(formatted_text, channel_name, title):
         p.paragraph_format.space_before = Pt(0)
         p.paragraph_format.space_after = Pt(0)
         
-        # Handle empty lines naturally (creates a 1-line gap at 5.5pt height)
+        # Handle empty lines naturally (creates a gap at 5.5pt height)
         if not line:
             run = p.add_run()
             run.font.size = Pt(5.5)
@@ -187,37 +231,74 @@ def create_word_doc(formatted_text, channel_name, title):
                 if i % 2 != 0 or is_heading: 
                     run.bold = True
 
-    safe_channel = sanitize_filename(channel_name)
-    safe_title = sanitize_filename(title)
-    
-    output_dir = os.path.join(os.getcwd(), safe_channel)
-    os.makedirs(output_dir, exist_ok=True)
-    output_filename = os.path.join(output_dir, f"{safe_title}.docx")
-    
-    doc.save(output_filename)
-    print(f"Success! Document saved at: {output_filename}")
-
 def main():
     if ENV_YOUTUBE_URL:
         print(f"Using YouTube URL from .env: {ENV_YOUTUBE_URL}")
-        video_url = ENV_YOUTUBE_URL
+        input_url = ENV_YOUTUBE_URL
     else:
-        video_url = input("Enter YouTube Video URL: ")
+        input_url = input("Enter YouTube Video or Playlist URL: ")
     
-    title, channel_name, url, transcript = get_video_info(video_url)
-    if not transcript:
+    # Extract URLs (handles both single video and playlist)
+    playlist_title, uploader, video_urls = get_video_or_playlist_urls(input_url)
+    
+    if not video_urls:
+        print("No videos found or failed to parse URL.")
         return
 
-    if LLM_CHOICE == "gemini":
-        formatted_text = format_with_gemini(title, url, transcript)
-    else:
-        formatted_text = format_with_local_llm(title, url, transcript)
+    is_playlist = len(video_urls) > 1
+    if is_playlist:
+        print(f"Found Playlist: '{playlist_title}' with {len(video_urls)} videos.")
+
+    # Initialize a single document
+    doc = init_word_doc()
+    saved_title = None
+
+    # Iterate through all extracted videos
+    for idx, url in enumerate(video_urls):
+        if is_playlist:
+            print(f"\n--- Processing Video {idx + 1} of {len(video_urls)} ---")
         
-    if not formatted_text:
-        print("Failed to get formatted text.")
-        return
+        title, channel_name, url, transcript = get_video_info(url)
+        
+        if not saved_title:
+            saved_title = title # Save the first video's title as a fallback
 
-    create_word_doc(formatted_text, channel_name, title)
+        if not transcript:
+            print(f"Skipping {url} (No transcript found).")
+            continue
+
+        if LLM_CHOICE == "gemini":
+            formatted_text = format_with_gemini(title, url, transcript)
+        else:
+            formatted_text = format_with_local_llm(title, url, transcript)
+            
+        if not formatted_text:
+            print(f"Failed to get formatted text for {url}.")
+            continue
+
+        # Append to the continuous document
+        append_to_doc(doc, formatted_text)
+
+        # Add a page break between videos if it's not the last one
+        if is_playlist and idx < len(video_urls) - 1:
+            doc.add_page_break()
+            time.sleep(3) # Small delay to prevent aggressive API rate-limiting on playlists
+
+    # Save logic
+    safe_channel = sanitize_filename(uploader if uploader else "Unknown_Channel")
+    
+    # Decide filename based on if it's a playlist or a single video
+    if is_playlist and playlist_title:
+        doc_filename = f"{sanitize_filename(playlist_title)}.docx"
+    else:
+        doc_filename = f"{sanitize_filename(saved_title)}.docx"
+        
+    output_dir = os.path.join(os.getcwd(), safe_channel)
+    os.makedirs(output_dir, exist_ok=True)
+    
+    output_filepath = os.path.join(output_dir, doc_filename)
+    doc.save(output_filepath)
+    print(f"\nSuccess! Document saved at: {output_filepath}")
 
 if __name__ == "__main__":
     main()

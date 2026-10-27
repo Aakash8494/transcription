@@ -36,7 +36,7 @@ def create_blank_video_with_merged_audio(directory_path, output_filename="final_
     print("Merge complete!")
 
 # Replace with your actual target directory if it changed
-target_directory = "/Users/aakashjadhav/Downloads/drive-download-20260929T045742Z-1-001"
+target_directory = "/Users/aakashjadhav/Documents/arpitbhayani__system-design-for-beginners/1"
 create_blank_video_with_merged_audio(target_directory)
 
 

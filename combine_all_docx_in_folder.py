@@ -2,7 +2,7 @@ import os
 import glob
 from docx import Document
 
-def combine_all_docx_in_folder():
+def combine_all_docx_in_folder():    
     # Ask the user for the folder path via terminal
     folder_path = input("Enter the path to the folder containing the .docx files: ").strip()
     

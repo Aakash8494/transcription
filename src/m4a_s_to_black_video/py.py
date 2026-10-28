@@ -3,16 +3,22 @@ import glob
 from moviepy import AudioFileClip, concatenate_audioclips, ColorClip
 
 def create_blank_video_with_merged_audio(directory_path, output_filename="final_video.mp4"):
-    search_pattern = os.path.join(directory_path, "*.m4a")
-    audio_files = sorted(glob.glob(search_pattern))
+    # Search for both .m4a and .mp4 files
+    media_files = []
+    for ext in ("*.m4a", "*.mp4"):
+        media_files.extend(glob.glob(os.path.join(directory_path, ext)))
     
-    if not audio_files:
-        print("No .m4a files found in the specified directory.")
+    # Sort files alphabetically to maintain chronological order
+    media_files = sorted(media_files)
+    
+    if not media_files:
+        print("No .m4a or .mp4 files found in the specified directory.")
         return
 
-    print(f"Found {len(audio_files)} .m4a files. Loading and merging...")
+    print(f"Found {len(media_files)} files. Loading audio tracks...")
     
-    audio_clips = [AudioFileClip(audio) for audio in audio_files]
+    # AudioFileClip automatically extracts just the audio track from .mp4 video files
+    audio_clips = [AudioFileClip(media) for media in media_files]
     final_audio = concatenate_audioclips(audio_clips)
     
     print(f"Merged audio duration: {final_audio.duration} seconds. Creating blank video...")
@@ -38,8 +44,3 @@ def create_blank_video_with_merged_audio(directory_path, output_filename="final_
 # Replace with your actual target directory if it changed
 target_directory = "/Users/aakashjadhav/Documents/arpitbhayani__system-design-for-beginners/1"
 create_blank_video_with_merged_audio(target_directory)
-
-
-
-# how to run 
-#py py.py
